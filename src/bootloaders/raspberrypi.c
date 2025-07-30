@@ -398,7 +398,7 @@ gboolean r_raspberrypi_set_state(RaucSlot *slot, gboolean good, GError **error)
 		return FALSE;
 	}
 
-	if ((slot != primary && good) || (slot == primary && !good)) {
+	if (slot != primary && good) {
 		if (!raspberrypi_set_other_persistent(primary, slot, &ierror)) {
 			g_propagate_prefixed_error(
 					error,
