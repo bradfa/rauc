@@ -78,6 +78,7 @@ static gboolean raspberrypi_bootloader_get_partition(guint *partition, GError **
 	return raspberrypi_bootloader_get("partition", partition, error);
 }
 
+/* This reads the current boot's status for tryboot, not if it's set for the next boot */
 static gboolean raspberrypi_bootloader_get_tryboot(gboolean *tryboot, GError **error)
 {
 	guint value;
@@ -125,6 +126,74 @@ static gboolean raspberrypi_tryboot_set(gboolean enable, GError **error)
 	return TRUE;
 }
 
+/* Get if the *NEXT* boot has tryboot set.  On error will return FALSE. */
+static gboolean raspberrypi_tryboot_get(gboolean *tryboot, GError **error)
+{
+	g_autoptr(GSubprocess) sub = NULL;
+	GInputStream *stream = NULL;
+	GError *ierror = NULL;
+	char buffer[11];
+	gsize read_count;
+
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+
+	/*
+	 * The tag Get Reboot Flags is undocumented.
+	 * https://github.com/raspberrypi/firmware/wiki/Mailbox-property-interface
+	 *
+	 * However, it is listed in the raspberrypi-linux headers:
+	 * https://github.com/raspberrypi/linux/blob/rpi-6.12.y/include/soc/bcm2835/raspberrypi-firmware.h#L98
+	 */
+	sub = r_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE, &ierror,
+			RASPBERRYPI_VCMAILBOX,
+			"0x00030064", "4", "0", "0", NULL);
+	if (!sub) {
+		g_propagate_prefixed_error(
+				error,
+				ierror,
+				"Failed to start " RASPBERRYPI_VCMAILBOX ": ");
+		return FALSE;
+	}
+
+	stream = g_subprocess_get_stdout_pipe(sub);
+	if (!stream) {
+		g_propagate_prefixed_error(
+				error,
+				ierror,
+				"Failed to obtain " RASPBERRYPI_VCMAILBOX " stream: ");
+		return FALSE;
+	}
+
+	/* Move forward in stdout to find the 6th hex block with the data we care about */
+	read_count = g_input_stream_skip (stream, 55, NULL, &ierror);
+	if (read_count != 55) {
+		g_propagate_prefixed_error(
+				error,
+				ierror,
+				"Failed to skip forward in " RASPBERRYPI_VCMAILBOX " stream: ");
+		return FALSE;
+	}
+
+	read_count = g_input_stream_read(stream, buffer, 10, NULL, &ierror);
+	if (read_count != 10) {
+		g_propagate_prefixed_error(
+				error,
+				ierror,
+				"Failed to read " RASPBERRYPI_VCMAILBOX " stream: ");
+		return FALSE;
+	}
+
+	if (!g_subprocess_wait_check(sub, NULL, &ierror)) {
+		g_propagate_prefixed_error(
+				error,
+				ierror,
+				"Failed to run " RASPBERRYPI_VCMAILBOX ": ");
+		return FALSE;
+	}
+	*tryboot = strncmp("0x00000001", buffer, 10) == 0 ? TRUE : FALSE;
+	return TRUE;
+}
+
 /* Get booted bootname */
 gchar *r_raspberrypi_get_bootname(RaucConfig *config, GError **error)
 {
@@ -143,7 +212,8 @@ gchar *r_raspberrypi_get_bootname(RaucConfig *config, GError **error)
 }
 
 /* Get slot marked as primary one, i.e. the slot with boot_partition set in the
- * section [all] in the file autoboot.txt */
+ * section [all] in the file autoboot.txt or if tryboot is set, then the slot
+ * with boot_partition set in the section [tryboot]. */
 RaucSlot *r_raspberrypi_get_primary(GError **error)
 {
 	g_autoptr(GList) slots = NULL;
