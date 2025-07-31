@@ -212,8 +212,8 @@ gchar *r_raspberrypi_get_bootname(RaucConfig *config, GError **error)
 }
 
 /* Get slot marked as primary one, i.e. the slot with boot_partition set in the
- * section [all] in the file autoboot.txt or if tryboot is set, then the slot
- * with boot_partition set in the section [tryboot]. */
+ * section [all] in the file autoboot.txt or if tryboot is set for the next
+ * boot, then the slot with boot_partition set in the section [tryboot]. */
 RaucSlot *r_raspberrypi_get_primary(GError **error)
 {
 	g_autoptr(GList) slots = NULL;
@@ -232,11 +232,12 @@ RaucSlot *r_raspberrypi_get_primary(GError **error)
 		return NULL;
 	}
 
-	if (!raspberrypi_bootloader_get_tryboot(&tryboot, &ierror)) {
-		g_propagate_prefixed_error(
+	if (!raspberrypi_tryboot_get(&tryboot, &ierror)) {
+		g_set_error(
 				error,
-				ierror,
-				"Failed to get bootloader tryboot property: ");
+				R_BOOTCHOOSER_ERROR,
+				R_BOOTCHOOSER_ERROR_PARSE_FAILED,
+				"Failed to read vcmailbox tryboot: ");
 		return NULL;
 	}
 
