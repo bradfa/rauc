@@ -472,23 +472,65 @@ gboolean r_raspberrypi_get_state(RaucSlot *slot, gboolean *good, GError **error)
 	return TRUE;
 }
 
-/* Set slot status values */
+/* If bootloader tryboot is set and the requested slot to mark good matches the
+ * booted slot, then we update autoboot.txt to make this slot the new [all]
+ * default choice. */
 gboolean r_raspberrypi_set_state(RaucSlot *slot, gboolean good, GError **error)
 {
-	RaucSlot *primary;
+	g_autoptr(GList) slots = NULL;
+	RaucSlot *booted;
+	RaucSlot *other = NULL;
+	gboolean tryboot;
+	guint partition;
 	GError *ierror = NULL;
 
-	primary = r_raspberrypi_get_primary(&ierror);
-	if (!primary) {
+	if (!raspberrypi_bootloader_get_partition(&partition, &ierror)) {
 		g_propagate_prefixed_error(
 				error,
 				ierror,
-				"Failed to get primary: ");
+				"Failed to get bootloader partition property: ");
 		return FALSE;
 	}
 
-	if (slot != primary && good) {
-		if (!raspberrypi_set_other_persistent(primary, slot, &ierror)) {
+	booted = raspberrypi_find_config_slot_by_boot_partition(r_context()->config, partition);
+	if (!booted) {
+		g_set_error(
+				error,
+				R_BOOTCHOOSER_ERROR,
+				R_BOOTCHOOSER_ERROR_PARSE_FAILED,
+				"No slot found with partition %i", partition);
+		return FALSE;
+	}
+
+	if (!raspberrypi_bootloader_get_tryboot(&tryboot, &ierror)) {
+		g_propagate_prefixed_error(
+				error,
+				ierror,
+				"Failed to get bootloader tryboot property: ");
+		return FALSE;
+	}
+
+	if (tryboot && (booted == slot) && good) {
+		/* Find the other slot, it may or may not be the "primary". */
+		slots = g_hash_table_get_values(r_context()->config->slots);
+		for (GList *l = slots; l != NULL; l = l->next) {
+			RaucSlot *s = l->data;
+			if (s == booted)
+				continue;
+			if (!s->bootname)
+				continue;
+			other = s;
+			break;
+		}
+		if (other == NULL) {
+			g_propagate_prefixed_error(
+					error,
+					ierror,
+					"Failed to find other in set persistent: ");
+			return FALSE;
+		}
+
+		if (!raspberrypi_set_other_persistent(other, slot, &ierror)) {
 			g_propagate_prefixed_error(
 					error,
 					ierror,
