@@ -357,12 +357,15 @@ static gboolean raspberrypi_set_other_persistent(RaucSlot *primary, RaucSlot *ot
 	return TRUE;
 }
 
-/* Set slot as primary boot slot, i.e. either persistently in the static file
- * autoboot.txt if it is the boot'ed slot or temporarily via the tryboot reboot
- * flag otherwise. */
+/* Set slot as primary boot slot.  If the desired slot is NOT the booted slot,
+ * then set tryboot for the next boot.  If the desired slot is the booted slot
+ * and we are in a tryboot boot, then update autoboot.txt.  If the desired slot
+ * is the booted slot and we are NOT in a tryboot boot, then do nothing. */
 gboolean r_raspberrypi_set_primary(RaucSlot *slot, GError **error)
 {
 	RaucSlot *primary;
+	RaucSlot *booted;
+	guint partition;
 	GError *ierror = NULL;
 	gboolean tryboot;
 
@@ -375,18 +378,25 @@ gboolean r_raspberrypi_set_primary(RaucSlot *slot, GError **error)
 		return FALSE;
 	}
 
-	if (slot == primary)
-		return TRUE;
-
-	if (!raspberrypi_bootloader_get_tryboot(&tryboot, &ierror)) {
+	if (!raspberrypi_bootloader_get_partition(&partition, &ierror)) {
 		g_propagate_prefixed_error(
 				error,
 				ierror,
-				"Failed to get bootloader tryboot property: ");
+				"Failed to get bootloader partition property: ");
 		return FALSE;
 	}
 
-	if (!tryboot) {
+	booted = raspberrypi_find_config_slot_by_boot_partition(r_context()->config, partition);
+	if (!booted) {
+		g_set_error(
+				error,
+				R_BOOTCHOOSER_ERROR,
+				R_BOOTCHOOSER_ERROR_PARSE_FAILED,
+				"No slot found with partition %i", partition);
+		return FALSE;
+	}
+
+	if (slot != booted) {
 		if (!raspberrypi_set_other_temporary(&ierror)) {
 			g_propagate_prefixed_error(
 					error,
@@ -394,16 +404,24 @@ gboolean r_raspberrypi_set_primary(RaucSlot *slot, GError **error)
 					"Failed to set other temporary: ");
 			return FALSE;
 		}
-
 		return TRUE;
-	}
-
-	if (!raspberrypi_set_other_persistent(primary, slot, &ierror)) {
-		g_propagate_prefixed_error(
-				error,
-				ierror,
-				"Failed to set other persistent: ");
-		return FALSE;
+	} else {
+		if (!raspberrypi_bootloader_get_tryboot(&tryboot, &ierror)) {
+			g_propagate_prefixed_error(
+					error,
+					ierror,
+					"Failed to get bootloader tryboot property: ");
+			return FALSE;
+		}
+		if (tryboot) {
+			if (!raspberrypi_set_other_persistent(primary, slot, &ierror)) {
+				g_propagate_prefixed_error(
+						error,
+						ierror,
+						"Failed to set other persistent: ");
+				return FALSE;
+			}
+		}
 	}
 
 	return TRUE;
