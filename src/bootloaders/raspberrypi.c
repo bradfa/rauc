@@ -294,10 +294,9 @@ static gboolean raspberrypi_set_other_temporary(GError **error)
 	return TRUE;
 }
 
-/* Write the autoboot.txt using the other bootname as the boot_partition in the
- * [all] section, and the primary bootname as the boot_partition in the
- * [tryboot] section. */
-static gboolean raspberrypi_set_other_persistent(RaucSlot *primary, RaucSlot *other, GError **error)
+/* Write the autoboot.txt swapping the boot_partition values between the [all]
+ * and [tryboot] sections of autoboot.txt. */
+static gboolean raspberrypi_set_slot_persistent(RaucSlot *primary, RaucSlot *other, GError **error)
 {
 	g_auto(filedesc) fd = -1;
 	g_autofree gchar *data = NULL;
@@ -306,6 +305,7 @@ static gboolean raspberrypi_set_other_persistent(RaucSlot *primary, RaucSlot *ot
 	gsize size;
 
 	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+	g_return_val_if_fail(primary != other, FALSE);
 
 	filename = r_context()->config->raspberrypi_autoboottxt_path;
 	filename_tmp = g_strdup_printf("%s.tmp", filename);
@@ -414,7 +414,7 @@ gboolean r_raspberrypi_set_primary(RaucSlot *slot, GError **error)
 			return FALSE;
 		}
 		if (tryboot) {
-			if (!raspberrypi_set_other_persistent(primary, slot, &ierror)) {
+			if (!raspberrypi_set_slot_persistent(primary, slot, &ierror)) {
 				g_propagate_prefixed_error(
 						error,
 						ierror,
@@ -530,7 +530,7 @@ gboolean r_raspberrypi_set_state(RaucSlot *slot, gboolean good, GError **error)
 			return FALSE;
 		}
 
-		if (!raspberrypi_set_other_persistent(other, slot, &ierror)) {
+		if (!raspberrypi_set_slot_persistent(other, slot, &ierror)) {
 			g_propagate_prefixed_error(
 					error,
 					ierror,
